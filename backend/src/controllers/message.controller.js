@@ -185,7 +185,10 @@ export const getChatPartners = async (req, res, next) => {
     if (connectedIds.length === 0) return res.status(200).json([]);
 
     const partners = await Message.aggregate([
-      { $match: { $or: [{ senderId: me }, { receiverId: me }] } },
+      { $match: { $or: [
+        { senderId: me, receiverId: { $in: connectedIds } },
+        { receiverId: me, senderId: { $in: connectedIds } },
+      ] } },
       { $sort: { createdAt: -1 } },
       {
         $group: {
@@ -211,7 +214,7 @@ export const getChatPartners = async (req, res, next) => {
       { $limit: 200 },
     ]);
 
-    const users = await User.find({ _id: { $in: partners.map((p) => p._id).filter((id) => connectedIds.some((connectedId) => String(connectedId) === String(id))), $nin: req.user.blockedUsers || [] }, blockedUsers: { $ne: me } })
+    const users = await User.find({ _id: { $in: partners.map((p) => p._id), $nin: req.user.blockedUsers || [] }, blockedUsers: { $ne: me } })
       .select("fullName profilePic bio encryptionPublicKey")
       .lean();
     const byId = new Map(users.map((u) => [u._id.toString(), u]));

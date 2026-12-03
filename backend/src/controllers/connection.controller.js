@@ -46,12 +46,23 @@ export const getConnections = async (req, res, next) => {
       .populate("recipient", userFields)
       .sort({ updatedAt: -1 })
       .lean();
+    const otherIds = rows.flatMap((row) => {
+      if (!row.requester || !row.recipient) return [];
+      return [String(row.requester._id) === String(req.user._id) ? row.recipient._id : row.requester._id];
+    });
+    const blockingUsers = await User.find({ _id: { $in: otherIds }, blockedUsers: req.user._id })
+      .select("_id")
+      .lean();
+    const blockedIds = new Set([
+      ...(req.user.blockedUsers || []).map(String),
+      ...blockingUsers.map((user) => String(user._id)),
+    ]);
     const result = { code: myCode, connected: [], incoming: [], outgoing: [] };
     for (const row of rows) {
       if (!row.requester || !row.recipient) continue;
       const iRequested = String(row.requester._id) === String(req.user._id);
       const other = iRequested ? row.recipient : row.requester;
-      if (!other || await isBlocked(req.user, other._id)) continue;
+      if (!other || blockedIds.has(String(other._id))) continue;
       const item = { ...publicUser(other), connectionId: row._id, requestedAt: row.createdAt };
       if (row.status === "accepted") result.connected.push(item);
       else result[iRequested ? "outgoing" : "incoming"].push(item);
