@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from "react";
-import { LoaderIcon, ReplyIcon } from "lucide-react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { ArrowDownIcon, LoaderIcon, ReplyIcon } from "lucide-react";
 import { useAuthStore } from "../store/useAuthStore";
 import { useChatStore } from "../store/useChatStore";
 import { formatDayLabel, formatTime, isSameDay } from "../lib/time";
@@ -25,6 +25,8 @@ function ChatContainer() {
   const messageListRef = useRef(null);
   const prevLastId = useRef(undefined);
   const swipeStart = useRef({});
+  const [showLatest, setShowLatest] = useState(false);
+  const messageById = useMemo(() => new Map(messages.map((message) => [message._id, message])), [messages]);
   const [swipe, setSwipe] = useState({ id: null, offset: 0 });
 
   const selectedUserId = selectedUser._id;
@@ -32,6 +34,7 @@ function ChatContainer() {
   // keyed on the id (not the object) so refreshing the chat list doesn't reload the conversation
   useEffect(() => {
     prevLastId.current = undefined;
+    setShowLatest(false);
     getMessagesByUserId(selectedUserId);
   }, [selectedUserId, getMessagesByUserId]);
 
@@ -54,12 +57,15 @@ function ChatContainer() {
   // jump instantly when a conversation first opens, glide for live messages
   const lastMessageId = messages[messages.length - 1]?._id;
   useEffect(() => {
-    if (!lastMessageId) return;
+    if (!lastMessageId || prevLastId.current === lastMessageId) return;
     const first = prevLastId.current === undefined;
     const list = messageListRef.current;
-    if (list) list.scrollTo({ top: list.scrollHeight, behavior: first ? "auto" : "smooth" });
+    const nearBottom = list && list.scrollHeight - list.scrollTop - list.clientHeight < 180;
+    const mine = messages[messages.length - 1]?.senderId === authUser._id;
+    if (list && (first || nearBottom || mine)) list.scrollTo({ top: list.scrollHeight, behavior: first ? "auto" : "smooth" });
+    else if (list) setShowLatest(true);
     prevLastId.current = lastMessageId;
-  }, [lastMessageId]);
+  }, [lastMessageId, messages, authUser._id]);
 
   const showMessages = messages.length > 0 && !isMessagesLoading;
 
@@ -67,14 +73,26 @@ function ChatContainer() {
     <>
       <ChatHeader />
 
-      <div ref={messageListRef} className="chat-wallpaper min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-[6%]">
+      <div className="relative min-h-0 flex-1">
+      <div ref={messageListRef} onScroll={(event) => {
+        const list = event.currentTarget;
+        if (list.scrollHeight - list.scrollTop - list.clientHeight < 100) setShowLatest(false);
+      }} className="chat-wallpaper h-full min-h-0 flex-1 overflow-y-auto px-3 py-3 md:px-[6%]">
         {showMessages ? (
           <div className="mx-auto flex max-w-4xl flex-col">
             {hasMoreMessages && (
               <div className="mb-2 text-center">
                 <button
                   type="button"
-                  onClick={loadOlderMessages}
+                  onClick={async () => {
+                    const list = messageListRef.current;
+                    const height = list?.scrollHeight || 0;
+                    const top = list?.scrollTop || 0;
+                    await loadOlderMessages();
+                    requestAnimationFrame(() => {
+                      if (list && list === messageListRef.current) list.scrollTop = top + list.scrollHeight - height;
+                    });
+                  }}
                   disabled={isLoadingOlder}
                   className="rounded-lg bg-pl-chip px-3 py-1.5 text-xs text-pl-accent hover:brightness-125 disabled:opacity-60"
                 >
@@ -144,7 +162,7 @@ function ChatContainer() {
                         msg.image ? "p-1" : "px-2.5 py-1.5"
                       }`}
                     >
-                      {msg.replyTo && <div className="mb-1.5 truncate rounded border-l-2 border-pl-accent bg-black/10 px-2 py-1 text-xs text-pl-muted">↩ {messages.find((m) => m._id === msg.replyTo.messageId)?.text || "Reply to a message"}</div>}
+                      {msg.replyTo && <div className="mb-1.5 truncate rounded border-l-2 border-pl-accent bg-black/10 px-2 py-1 text-xs text-pl-muted">↩ {messageById.get(msg.replyTo.messageId)?.text || "Reply to a message"}</div>}
                       {msg.file && <DocumentAttachment message={msg} />}
                       {msg.image && (
                         <img
@@ -183,6 +201,8 @@ function ChatContainer() {
         )}
       </div>
 
+      {showLatest && <button type="button" onClick={() => { messageListRef.current?.scrollTo({ top: messageListRef.current.scrollHeight, behavior: "smooth" }); setShowLatest(false); }} aria-label="Jump to latest message" className="absolute bottom-4 right-5 grid size-11 place-items-center rounded-full bg-pl-accent text-pl-bg shadow-lg"><ArrowDownIcon className="size-5" /></button>}
+      </div>
       <MessageInput key={selectedUserId} />
     </>
   );

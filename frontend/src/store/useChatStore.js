@@ -124,12 +124,15 @@ export const useChatStore = create((set, get) => ({
 
   getMessagesByUserId: async (userId, { silent = false } = {}) => {
     if (!silent) set({ isMessagesLoading: true });
+    const existingIds = new Set(get().messages.map((message) => message._id));
     try {
       const res = await axiosInstance.get(`/messages/${userId}`, { params: { limit: PAGE_SIZE } });
       const decoded = await decryptMessages(res.data);
       // the user may have switched conversations while this request was in flight
       if (get().selectedUser?._id !== userId) return;
-      set({ messages: decoded, hasMoreMessages: res.data.length >= PAGE_SIZE });
+      const loadedIds = new Set(decoded.map((message) => message._id));
+      const arrivedDuringLoad = get().messages.filter((message) => !existingIds.has(message._id) && !loadedIds.has(message._id));
+      set({ messages: [...decoded, ...arrivedDuringLoad], hasMoreMessages: res.data.length >= PAGE_SIZE });
     } catch (error) {
       if (!silent) toast.error(getErrorMessage(error));
     } finally {
@@ -151,6 +154,7 @@ export const useChatStore = create((set, get) => ({
       });
       if (get().selectedUser?._id !== selectedUser._id) return;
       const decoded = await decryptMessages(res.data);
+      if (get().selectedUser?._id !== selectedUser._id) return;
       const existing = new Set(get().messages.map((m) => m._id));
       set({
         messages: [...decoded.filter((m) => !existing.has(m._id)), ...get().messages],
