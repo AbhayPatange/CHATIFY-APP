@@ -4,7 +4,6 @@ import { axiosInstance, getErrorMessage } from "../lib/axios";
 import { readBool, writeBool } from "../lib/storage";
 import { useAuthStore } from "./useAuthStore";
 import { decryptText, encryptText } from "../lib/crypto";
-import { encryptionKeyFingerprint } from "../lib/keyFingerprint";
 
 import { loadPhoto, savePhoto } from "../lib/photos";
 
@@ -170,12 +169,6 @@ export const useChatStore = create((set, get) => ({
     if (!selectedUser || !authUser) return false;
     if (!selectedUser.encryptionPublicKey || !encryptionIdentity) {
       toast.error("Encrypted chat is not available for this contact yet.");
-      return false;
-    }
-
-    const fingerprint = await encryptionKeyFingerprint(selectedUser.encryptionPublicKey);
-    if (localStorage.getItem(`pinglet-key:${authUser._id}:${selectedUser._id}`) !== fingerprint) {
-      toast.error("Verify this contact's security code in their profile before sending.");
       return false;
     }
 
