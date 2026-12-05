@@ -1,4 +1,5 @@
-import { deliverAttachment, emitToUser, isUserOnline } from "../lib/socket.js";
+import { persistMessage } from "../lib/outbox.js";
+import { deliverAttachment, emitToUser } from "../lib/socket.js";
 import { isObjectId, isString } from "../lib/validators.js";
 import Message, { MESSAGE_STATUS } from "../models/Message.js";
 import User from "../models/User.js";
@@ -61,10 +62,13 @@ export const getMessagesByUserId = async (req, res, next) => {
     if (req.query.before !== undefined) {
       const before = new Date(String(req.query.before));
       if (Number.isNaN(before.getTime())) return res.status(400).json({ message: "Invalid 'before' date." });
-      filter.createdAt = { $lt: before };
+      if (req.query.beforeId !== undefined) {
+        if (!isObjectId(req.query.beforeId)) return res.status(400).json({ message: "Invalid message cursor." });
+        filter.$and = [{ $or: [{ createdAt: { $lt: before } }, { createdAt: before, _id: { $lt: req.query.beforeId } }] }];
+      } else filter.createdAt = { $lt: before };
     }
 
-    const page = await Message.find(filter).sort({ createdAt: -1 }).limit(limit).lean();
+    const page = await Message.find(filter).sort({ createdAt: -1, _id: -1 }).limit(limit).lean();
     res.status(200).json(page.reverse());
   } catch (error) {
     next(error);
@@ -89,9 +93,16 @@ export const sendMessage = async (req, res, next) => {
     const receiverExists = await User.exists({ _id: receiverId });
     if (!receiverExists) return res.status(404).json({ message: "Receiver not found." });
 
-    // receiver has the app open on some device -> straight to "delivered" (two ticks)
-    const delivered = isUserOnline(receiverId);
 
+    const clientMessageId = req.body.clientMessageId;
+    if (clientMessageId !== undefined) {
+      if (typeof clientMessageId !== "string" || !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(clientMessageId)) return res.status(400).json({message:"Invalid client message ID."});
+      const existing = await Message.findOne({senderId, clientMessageId});
+      if (existing) {
+        if (String(existing.receiverId) !== receiverId) return res.status(409).json({message:"Message ID already used."});
+        return res.status(200).json(existing);
+      }
+    }
     const attachment = file ?? photo;
     if (file !== undefined && photo !== undefined) return res.status(400).json({ message: "Send one attachment at a time." });
     if (attachment !== undefined) {
@@ -102,22 +113,26 @@ export const sendMessage = async (req, res, next) => {
       if (!received) return res.status(409).json({ message: "Ask your contact to open the updated Pinglet app, then send the attachment again." });
     }
 
-    const newMessage = await Message.create({
+    const newMessage = await persistMessage({
+      clientMessageId,
       senderId,
       receiverId,
       encrypted,
       photoId: photo?.id,
       documentId: file?.id,
       replyTo: replyTo ? { messageId: String(replyTo.messageId), senderId: String(replyTo.senderId) } : undefined,
-      status: delivered ? MESSAGE_STATUS.DELIVERED : MESSAGE_STATUS.SENT,
-      deliveredAt: delivered ? new Date() : undefined,
+      status: MESSAGE_STATUS.SENT,
     });
 
     // deliver to every open tab/device of the receiver
-    emitToUser(receiverId, "newMessage", newMessage);
+    if (!process.env.KAFKA_BROKERS) emitToUser(receiverId, "newMessage", newMessage);
 
     res.status(201).json(newMessage);
   } catch (error) {
+    if (error?.code === 11000 && error.keyPattern?.clientMessageId) {
+      const saved = await Message.findOne({ senderId:req.user._id, receiverId:req.params.id, clientMessageId:req.body.clientMessageId });
+      if (saved) return res.status(200).json(saved);
+    }
     next(error);
   }
 

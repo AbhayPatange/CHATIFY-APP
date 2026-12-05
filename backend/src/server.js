@@ -1,3 +1,6 @@
+import { closeRedis } from "./lib/cluster.js";
+import Message from "./models/Message.js";
+import { Outbox, Stream } from "./lib/outbox.js";
 import http from "http";
 
 import { ENV, validateEnv } from "./lib/env.js";
@@ -11,10 +14,15 @@ async function main() {
 
   // connect first: don't accept traffic until the database is reachable
   await connectDB();
+  await Message.init();
+  if (process.env.KAFKA_BROKERS) {
+    if (!process.env.REDIS_URL) throw new Error("Kafka delivery requires REDIS_URL");
+    await Promise.all([Outbox.init(), Stream.init()]);
+  }
 
   const app = createApp();
   const server = http.createServer(app);
-  initSocket(server);
+  await initSocket(server);
 
   server.listen(ENV.PORT, () => {
     console.log(`Server running on port ${ENV.PORT} (${ENV.NODE_ENV})`);
@@ -35,6 +43,7 @@ async function main() {
     try {
       await closeSocket();
       await new Promise((resolve) => server.close(resolve));
+      closeRedis();
       await disconnectDB();
       console.log("Shutdown complete");
       process.exit(0);

@@ -1,3 +1,4 @@
+import { reserveRequest } from "../lib/cluster.js";
 /**
  * Small in-memory fixed-window rate limiter keyed by client IP.
  * It is per-process: good protection against password guessing on a single instance.
@@ -17,7 +18,21 @@ export function createRateLimiter({
   }, Math.min(windowMs, 60_000));
   sweep.unref();
 
-  return (req, res, next) => {
+  return async (req, res, next) => {
+    try {
+      const scope = [req.baseUrl, req.method, req.route?.path, windowMs, max].join(":");
+      const slot = await reserveRequest(scope, req.ip || "unknown", windowMs, max);
+      if (slot) {
+        if (!slot.ok) {
+          res.setHeader("Retry-After", Math.ceil(slot.remaining / 1000));
+          return res.status(429).json({ message });
+        }
+        if (countOnlyFailures) res.once("finish", () => {
+          if (res.statusCode < 400) slot.refund().catch(() => {});
+        });
+        return next();
+      }
+    } catch { return res.status(503).json({ message: "Please try again shortly." }); }
     const key = req.ip || "unknown";
     const now = Date.now();
 

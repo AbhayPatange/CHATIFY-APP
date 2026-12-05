@@ -22,6 +22,7 @@ function MessageInput() {
     setText(previous => previous ? previous + "\n" + notificationDraft.text : notificationDraft.text);
     useChatStore.setState({ notificationDraft: null });
   }, [peer, notificationDraft]);
+  const pendingSend = useRef(null);
   const photoId = useRef(null);
   const fileInputRef = useRef(null);
   const [cameraOpen, setCameraOpen] = useState(false);
@@ -48,7 +49,10 @@ function MessageInput() {
     if (!canSend || busy) return;
     setBusy(true);
     try {
-      if (await sendMessage({ text: text.trim(), image: imagePreview || undefined, file, photoId: photoId.current })) {
+      const draftKey = JSON.stringify([text.trim(), file || imagePreview ? photoId.current : null, replyTo?._id]);
+      if (pendingSend.current?.key !== draftKey) pendingSend.current = {key:draftKey,id:crypto.randomUUID()};
+      if (await sendMessage({ clientMessageId:pendingSend.current.id, text: text.trim(), image: imagePreview || undefined, file, photoId: photoId.current })) {
+        pendingSend.current = null;
         setText("");
         setFile(null);
         setImagePreview(null);

@@ -1,3 +1,4 @@
+import { redisReady } from "./lib/cluster.js";
 import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
@@ -28,7 +29,7 @@ export function createApp() {
   // liveness/readiness probe: registered before CORS, Arcjet and body parsing on purpose
   app.get("/api/health", (_req, res) => {
     const dbUp = mongoose.connection.readyState === 1;
-    res.status(dbUp ? 200 : 503).json({ status: dbUp ? "ok" : "degraded", db: dbUp ? "up" : "down" });
+    res.status(dbUp && redisReady() ? 200 : 503).json({ status: dbUp ? "ok" : "degraded", db: dbUp ? "up" : "down" });
   });
 
   app.use(cors({ origin: ENV.CLIENT_ORIGINS, credentials: true }));
@@ -47,7 +48,7 @@ export function createApp() {
   app.use("/api", apiNotFound);
 
   // serve the built React app (single-service deployment)
-  if (ENV.IS_PROD) {
+  if (ENV.IS_PROD || process.env.SERVE_FRONTEND === "true") {
     if (fs.existsSync(path.join(FRONTEND_DIST, "index.html"))) {
       app.use(
         express.static(FRONTEND_DIST, {

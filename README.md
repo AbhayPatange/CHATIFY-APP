@@ -107,3 +107,5 @@ Checklist:
 npm test         # backend unit/integration tests (node:test, no DB needed)
 npm run lint     # frontend ESLint
 ```
+
+See [the distributed deployment audit and local setup](docs/ARCHITECTURE.md) for the review branch and its rollout milestones.

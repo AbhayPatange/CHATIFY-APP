@@ -1,0 +1,25 @@
+name: Distributed chat checks
+on:
+  pull_request:
+  push:
+    branches: [distributed-foundation]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci --prefix backend && npm ci --prefix frontend
+      - run: npm test --prefix backend && npm run lint --prefix frontend
+      - run: docker compose up -d --build --wait
+      - run: docker run --rm --network pinglet-local_default -v "$PWD/frontend:/tests:ro" -w /tests node:22-alpine node cluster-test.mjs
+      - run: docker compose exec -T api1 node bench/history.mjs
+      - run: docker compose -f compose.yaml -f compose.kafka.yaml up -d --wait
+      - run: node infra/publisher-recovery.mjs
+      - if: always()
+        run: docker compose -f compose.yaml -f compose.kafka.yaml down -v

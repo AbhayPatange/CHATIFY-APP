@@ -150,7 +150,7 @@ export const useChatStore = create((set, get) => ({
     set({ isLoadingOlder: true });
     try {
       const res = await axiosInstance.get(`/messages/${selectedUser._id}`, {
-        params: { limit: PAGE_SIZE, before: oldest.createdAt },
+        params: { limit: PAGE_SIZE, before: oldest.createdAt, beforeId: oldest._id },
       });
       if (get().selectedUser?._id !== selectedUser._id) return;
       const decoded = await decryptMessages(res.data);
@@ -205,7 +205,7 @@ export const useChatStore = create((set, get) => ({
         attachment = { id: messageData.photoId, encrypted: await encryptText(file ? file.bytes : messageData.image, selectedUser.encryptionPublicKey, encryptionIdentity) };
         await savePhoto(authUser._id, authUser._id, attachment.id, attachment.encrypted);
       }
-      const res = await axiosInstance.post(`/messages/send/${receiverId}`, { encrypted, [file ? "document" : "photo"]: attachment, replyTo: optimistic.replyTo });
+      const res = await axiosInstance.post(`/messages/send/${receiverId}`, { encrypted, clientMessageId:messageData.clientMessageId || crypto.randomUUID(), [file ? "document" : "photo"]: attachment, replyTo: optimistic.replyTo });
       if (attachment && res.data[file ? "documentId" : "photoId"] !== attachment.id) throw new Error("The attachment service is updating. Try again shortly.");
       // a "seen" event can beat the HTTP response: keep whichever status is further along
       const early = earlyStatus.get(res.data._id);
@@ -284,6 +284,7 @@ export const useChatStore = create((set, get) => ({
 // helpers + socket handlers (module-level, so they always read fresh state)
 // ---------------------------------------------------------------------------
 
+const recentIncomingIds = new Set();
 let markingSeen = false;
 // status updates that arrive for a message whose HTTP response hasn't landed yet
 const earlyStatus = new Map();
@@ -361,6 +362,12 @@ function handleConnectionChange() {
 }
 
 async function handleNewMessage(message) {
+  if (recentIncomingIds.has(message._id)) {
+    acknowledgeReceived([message]);
+    return;
+  }
+  recentIncomingIds.add(message._id);
+  if (recentIncomingIds.size > 2048) recentIncomingIds.delete(recentIncomingIds.values().next().value);
   try {
     message = (await decryptMessages([message]))[0];
   } catch {
@@ -399,7 +406,14 @@ async function receivePhoto(photo, acknowledge) {
   }
 }
 
+function acknowledgeReceived(messages) {
+  const { socket, authUser } = useAuthStore.getState();
+  const incoming = messages.filter(m => m.receiverId === authUser?._id && m.status === "sent");
+  if (incoming.length) socket?.emit("message:received", { sender: incoming[0].senderId, ids: incoming.map(m => m._id) });
+}
+
 async function decryptMessages(messages) {
+  acknowledgeReceived(messages);
   const { authUser, encryptionIdentity } = useAuthStore.getState();
   return Promise.all(
     messages.map(async (message) => {

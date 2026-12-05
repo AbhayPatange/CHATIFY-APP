@@ -8,6 +8,9 @@ export const MESSAGE_STATUS = Object.freeze({
 
 const messageSchema = new mongoose.Schema(
   {
+    conversationId: String,
+    sequence: Number,
+    clientMessageId: String,
     senderId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     receiverId: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     // Legacy plaintext field is retained only to display messages sent before
@@ -39,11 +42,12 @@ const messageSchema = new mongoose.Schema(
 );
 
 // conversation lookups (both directions) sorted by time, and "all chats of user X"
-messageSchema.index({ senderId: 1, receiverId: 1, createdAt: -1 });
-messageSchema.index({ receiverId: 1, senderId: 1, createdAt: -1 });
+messageSchema.index({ senderId: 1, receiverId: 1, createdAt: -1, _id: -1 });
+messageSchema.index({ receiverId: 1, senderId: 1, createdAt: -1, _id: -1 });
 // "what is still undelivered / unread for user X"
 messageSchema.index({ receiverId: 1, status: 1 });
 
+messageSchema.index({senderId:1,clientMessageId:1},{unique:true,partialFilterExpression:{clientMessageId:{$type:"string"}}});
 const Message = mongoose.model("Message", messageSchema);
 
 export default Message;
